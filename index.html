@@ -236,6 +236,15 @@ function sampleCandles(code){ // 데이터 파일이 없을 때 쓰는 연습용
   }
   return out;
 }
+// 관심 종목 = prices.json(= tickers.txt)에 있는 종목 + 내가 추가한 종목. 기본 종목은 ×로 숨길 수 있음
+function allWatch(){
+  const mine = live('watch');
+  const hidden = new Set(live('hide').map(h=>h.code));
+  const have = new Set(mine.map(w=>w.code));
+  const defs = PRICES ? Object.keys(PRICES).filter(c=>!have.has(c) && !hidden.has(c))
+    .map(c=>({code:c, name:PRICES[c].name, isDefault:true})) : [];
+  return mine.concat(defs);
+}
 function nameOf(code, w){ return (w&&w.name) || (PRICES&&PRICES[code]&&PRICES[code].name) || ''; }
 function candlesFor(code){
   if(PRICES && PRICES[code] && PRICES[code].candles.length){ usingSample=false; return PRICES[code].candles; }
@@ -258,16 +267,25 @@ function patchSettings(p){ put({...settings(), ...p}); }
 
 function renderWatch(){
   $watch.innerHTML = '';
-  const list = live('watch');
-  if(!list.length){ $watch.innerHTML = '<span class="info">아직 관심 종목이 없어요. 아래에서 추가하세요.</span>'; return; }
+  const list = allWatch();
+  if(!list.length){ $watch.innerHTML = '<span class="info">관심 종목이 없어요. 아래에서 추가하세요.</span>'; }
   for(const w of list){
     const el = document.createElement('div');
     el.className = 'chip'+(w.code===selCode?' sel':'');
     const b = document.createElement('button'); b.textContent = nameOf(w.code,w)||w.code;
     b.onclick = () => select(w.code);
     const x = document.createElement('button'); x.className='x'; x.textContent='×'; x.title='삭제'; x.setAttribute('aria-label',(nameOf(w.code,w)||w.code)+' 삭제');
-    x.onclick = () => { put({...w, deleted:true}); if(selCode===w.code) selCode=null; renderAll(); };
+    x.onclick = () => {
+      if(w.isDefault) put({id:'hide:'+w.code, type:'hide', code:w.code, createdAt:Date.now()});
+      else put({...w, deleted:true});
+      if(selCode===w.code) selCode=null; renderAll();
+    };
     el.append(b,x); $watch.append(el);
+  }
+  if(live('hide').length){
+    const rb = document.createElement('button'); rb.textContent='숨긴 종목 다시 보기'; rb.className='small';
+    rb.onclick = () => { live('hide').forEach(h=>put({...h, deleted:true})); renderAll(); };
+    $watch.append(rb);
   }
 }
 function renderRanges(){
@@ -292,7 +310,7 @@ function renderAll(){
   renderWatch(); renderRanges(); fillRule();
   const last = settings().last;
   if(!selCode){
-    const list = live('watch');
+    const list = allWatch();
     const pick = list.find(w=>w.code===last) || list[0];
     if(pick){ selCode=pick.code; candles=candlesFor(selCode); $ttl.textContent=(nameOf(pick.code,pick)?nameOf(pick.code,pick)+' ':'')+pick.code; $note.textContent = usingSample?'※ 연습용 샘플 데이터입니다. 실제 주가는 data/prices.json 이 올라오면 표시돼요.':''; renderWatch(); }
   }
@@ -303,7 +321,7 @@ document.getElementById('btnAdd').onclick = () => {
   const code = document.getElementById('inCode').value.trim();
   const name = document.getElementById('inName').value.trim();
   if(!/^\d{6}$/.test(code)){ alert('종목코드는 숫자 6자리예요. 예: 005930'); return; }
-  if(live('watch').some(w=>w.code===code)){ select(code); return; }
+  if(allWatch().some(w=>w.code===code)){ select(code); return; }
   put({id:'watch:'+code, type:'watch', code, name: name, createdAt:Date.now()});
   document.getElementById('inCode').value=''; document.getElementById('inName').value='';
   select(code);
