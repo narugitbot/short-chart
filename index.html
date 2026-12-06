@@ -7,11 +7,11 @@
 <style>
 :root{
   --bg:#f3f5f8; --panel:#ffffff; --ink:#1b2430; --sub:#6b7686; --line:#dde2ea;
-  --up:#e5383b; --down:#2b6fd6; --accent:#1b2430; --accent-ink:#ffffff; --grid:#eceff4;
+  --draw:#b7791f; --up:#e5383b; --down:#2b6fd6; --accent:#1b2430; --accent-ink:#ffffff; --grid:#eceff4;
 }
 @media (prefers-color-scheme: dark){
   :root{ --bg:#12161c; --panel:#1b212a; --ink:#e7ebf1; --sub:#8c97a8; --line:#2b3340;
-    --up:#ff5d5f; --down:#5b98ff; --accent:#e7ebf1; --accent-ink:#12161c; --grid:#242b36; }
+    --draw:#f2b84b; --up:#ff5d5f; --down:#5b98ff; --accent:#e7ebf1; --accent-ink:#12161c; --grid:#242b36; }
 }
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -47,6 +47,11 @@ canvas{width:100%;height:100%;display:block}
 .rules{display:flex;gap:12px;flex-wrap:wrap}
 .rules label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--sub)}
 .rules input{width:110px}
+.tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.tools button{padding:5px 9px;font-size:13px}
+.tools .lbl{font-size:12px;color:var(--sub);margin-right:2px}
+.tools .sp{flex:1}
+textarea{width:100%;min-height:96px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;resize:vertical}
 .ruleinfo{font-size:13px;color:var(--ink);margin-top:4px;font-variant-numeric:tabular-nums}
 </style>
 </head>
@@ -82,8 +87,27 @@ canvas{width:100%;height:100%;display:block}
         <button id="repBack">◀ 하루</button><button id="repFwd">하루 ▶</button><button id="repEnd">끝으로</button>
       </span>
     </div>
+    <div class="tools" id="maRow">
+      <span class="lbl">이동평균</span>
+      <button data-ma="m5">5일</button><button data-ma="m20">20일</button><button data-ma="m60">60일</button>
+      <span class="sp"></span>
+      <button id="panL">◀ 과거</button><button id="panR">최근 ▶</button>
+    </div>
+    <div class="tools" id="tools">
+      <span class="lbl">선 그리기</span>
+      <button data-t="h">수평선</button><button data-t="t">추세선</button><button data-t="c">평행선</button><button data-t="x">지우개</button>
+      <span class="sp"></span>
+      <button id="tUndo">되돌리기</button><button id="tClear">전체 삭제</button>
+    </div>
+    <div class="note" id="toolHint"></div>
     <div id="wrap"><canvas id="cv"></canvas></div>
     <div class="note" id="srcNote"></div>
+  </section>
+
+  <section class="card">
+    <div class="title" style="font-size:15px;margin-bottom:8px">종목 메모 <span class="small" id="noteFor"></span></div>
+    <textarea id="noteTa" placeholder="이 종목에 대한 생각, 아이디어, 관찰한 것을 적어 두세요" aria-label="종목 메모"></textarea>
+    <div class="note">메모와 그려 둔 선은 구글 드라이브(로그인 시)와 이 기기에만 저장되고, GitHub에는 올라가지 않아요.</div>
   </section>
 
   <section class="card">
@@ -298,8 +322,8 @@ function renderRanges(){
   }
 }
 function select(code){
-  selCode = code; hoverIdx = -1; replay=false; cur=-1;
-  candles = candlesFor(code);
+  selCode = code; hoverIdx = -1; replay=false; cur=-1; pending=[]; panOff=0;
+  candles = candlesFor(code); afterStockChange();
   const w = live('watch').find(x=>x.code===code);
   $ttl.textContent = (nameOf(code,w)?nameOf(code,w)+' ':'')+code;
   $note.textContent = usingSample ? '※ 연습용 샘플 데이터입니다. 실제 주가는 data/prices.json 이 올라오면 표시돼요.' : '';
@@ -307,12 +331,12 @@ function select(code){
   updateRep(); renderWatch(); draw();
 }
 function renderAll(){
-  renderWatch(); renderRanges(); fillRule();
+  renderWatch(); renderRanges(); fillRule(); loadNote(); renderTools();
   const last = settings().last;
   if(!selCode){
     const list = allWatch();
     const pick = list.find(w=>w.code===last) || list[0];
-    if(pick){ selCode=pick.code; candles=candlesFor(selCode); $ttl.textContent=(nameOf(pick.code,pick)?nameOf(pick.code,pick)+' ':'')+pick.code; $note.textContent = usingSample?'※ 연습용 샘플 데이터입니다. 실제 주가는 data/prices.json 이 올라오면 표시돼요.':''; renderWatch(); }
+    if(pick){ selCode=pick.code; candles=candlesFor(selCode); afterStockChange(); $ttl.textContent=(nameOf(pick.code,pick)?nameOf(pick.code,pick)+' ':'')+pick.code; $note.textContent = usingSample?'※ 연습용 샘플 데이터입니다. 실제 주가는 data/prices.json 이 올라오면 표시돼요.':''; renderWatch(); }
   }
   draw();
 }
@@ -355,32 +379,45 @@ function breakoutAt(full, i, r){
 let replay=false, cur=-1;
 function fullView(){ return (replay && cur>=0) ? candles.slice(0,cur+1) : candles; }
 
+/* --- 그리기 도구 / 이동평균 / 화면 이동 상태 --- */
+let tool=null, pending=[], lastPtr=null, panOff=0, view=null, segs=[], dateMap=new Map();
+const MA_DEF = {m5:true, m20:true, m60:false};
+const MA_COL = {m5:'#e0a100', m20:'#1f9d55', m60:'#8e5cd9'};
+function maSet(){ return {...MA_DEF, ...(settings().ma||{})}; }
+function myLines(){ return live('line').filter(l=>l.code===selCode); }
+function afterStockChange(){ dateMap = new Map(candles.map((c,i)=>[c[0],i])); loadNote(); }
+
 function draw(){
   const dpr = window.devicePixelRatio||1;
   const W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W*dpr; cv.height = H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.clearRect(0,0,W,H);
+  segs = [];
   const full = fullView();
-  if(!selCode || !full.length){ ctx.fillStyle=css('--sub'); ctx.font='14px sans-serif'; ctx.fillText('관심 종목을 추가하고 선택하세요',16,28); $info.innerHTML='&nbsp;'; $ruleinfo.textContent=''; return; }
+  if(!selCode || !full.length){ view=null; ctx.fillStyle=css('--sub'); ctx.font='14px sans-serif'; ctx.fillText('관심 종목을 추가하고 선택하세요',16,28); $info.innerHTML='&nbsp;'; $ruleinfo.textContent=''; return; }
 
   const r = rule();
-  const n = Math.min(settings().days, full.length);
-  const off = full.length - n;
-  const vis = full.slice(-n);
+  const days = settings().days;
+  const E = Math.max(Math.min(10, full.length), full.length - panOff);   // 화면 오른쪽 끝(마지막 보이는 봉 다음 번호)
+  const n = Math.min(days, E);
+  const start = E - n;
+  const vis = full.slice(start, E);
   const padR = 58, padB = 20, padT = 8;
   const volH = Math.round(H*0.2), gap = 8;
   const priceH = H - padB - padT - volH - gap;
   const cw = (W-padR)/n;
+  const xOf = i => (i-start)*cw + cw/2;
 
   let hi=-Infinity, lo=Infinity, vmax=0;
   for(const c of vis){ hi=Math.max(hi,c[2]); lo=Math.min(lo,c[3]); vmax=Math.max(vmax,c[5]); }
-  const L = full.length-1;
+  const L = E-1;
   const bx = boxAt(full, L, r);
   const boxOn = !!(bx && bx.isBox);
   if(boxOn){ hi=Math.max(hi,bx.hi); lo=Math.min(lo,bx.lo); }
   const span = (hi-lo)||1; hi+=span*0.04; lo-=span*0.04;
   const y = v => padT + (hi-v)/(hi-lo)*priceH;
   const vy = v => padT+priceH+gap+volH - v/vmax*volH;
+  view = {start, E, n, cw, padT, priceH, hi, lo, W, padR, xOf, y};
 
   const up=css('--up'), down=css('--down'), grid=css('--grid'), sub=css('--sub');
   ctx.font='11px sans-serif'; ctx.textBaseline='middle';
@@ -390,14 +427,18 @@ function draw(){
     ctx.strokeStyle=grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(0,yy); ctx.lineTo(W-padR,yy); ctx.stroke();
     ctx.fillStyle=sub; ctx.textAlign='left'; ctx.fillText(fmt(v), W-padR+6, yy);
   }
-  ctx.textAlign='center'; ctx.textBaseline='alphabetic';
-  const step = Math.max(1, Math.round(n/5));
-  for(let i=0;i<n;i+=step){ ctx.fillStyle=sub; ctx.fillText(vis[i][0].slice(2), i*cw+cw/2, H-4); }
+  ctx.textBaseline='alphabetic';
+  const step = Math.max(1, Math.round(n/4));
+  for(let i=0;i<n;i+=step){
+    const label = vis[i][0].slice(2), tw = ctx.measureText(label).width;
+    const lx = Math.max(tw/2, Math.min(W-padR-tw/2, i*cw+cw/2));
+    ctx.fillStyle=sub; ctx.textAlign='center'; ctx.fillText(label, lx, H-4);
+  }
   ctx.textBaseline='middle';
 
-  // 박스 + 중간선 (가장 최근 봉 기준)
+  // 박스 + 중간선 (화면에 보이는 마지막 봉 기준)
   if(boxOn){
-    const xs = Math.max(0, L-r.n-off)*cw, xe = (L-off)*cw+cw;
+    const xs = Math.max(0, L-r.n-start)*cw, xe = (L-start)*cw+cw;
     ctx.globalAlpha=0.10; ctx.fillStyle=down; ctx.fillRect(xs,y(bx.hi),xe-xs,y(bx.lo)-y(bx.hi)); ctx.globalAlpha=1;
     ctx.strokeStyle=down; ctx.lineWidth=1;
     ctx.beginPath(); ctx.moveTo(xs,y(bx.hi)); ctx.lineTo(xe,y(bx.hi)); ctx.moveTo(xs,y(bx.lo)); ctx.lineTo(xe,y(bx.lo)); ctx.stroke();
@@ -412,32 +453,107 @@ function draw(){
     const bw=Math.max(1,cw*0.66), top=y(Math.max(o,cl)), bh=Math.max(1,Math.abs(y(o)-y(cl)));
     ctx.fillRect(x-bw/2, top, bw, bh);
     ctx.globalAlpha=0.55; ctx.fillRect(x-bw/2, vy(v), bw, padT+priceH+gap+volH-vy(v)); ctx.globalAlpha=1;
-    if(breakoutAt(full, i+off, r)){
-      const ty=y(l)+6, s=Math.max(4,Math.min(7,cw*0.5));
-      ctx.fillStyle=css('--ink'); ctx.beginPath(); ctx.moveTo(x,ty); ctx.lineTo(x-s,ty+s*1.6); ctx.lineTo(x+s,ty+s*1.6); ctx.closePath(); ctx.fill();
+    if(breakoutAt(full, i+start, r)){
+      const ty=y(l)+6, sz=Math.max(4,Math.min(7,cw*0.5));
+      ctx.fillStyle=css('--ink'); ctx.beginPath(); ctx.moveTo(x,ty); ctx.lineTo(x-sz,ty+sz*1.6); ctx.lineTo(x+sz,ty+sz*1.6); ctx.closePath(); ctx.fill();
     }
   });
 
+  // 이동평균선
+  const ma = maSet(); let lx0 = 8;
+  for(const [k,m] of [['m5',5],['m20',20],['m60',60]]){
+    if(!ma[k]) continue;
+    ctx.strokeStyle=MA_COL[k]; ctx.lineWidth=1.4; ctx.beginPath(); let began=false;
+    for(let i=start;i<E;i++){
+      if(i < m-1) continue;
+      let sum=0; for(let j=i-m+1;j<=i;j++) sum+=full[j][4];
+      const px=xOf(i), py=y(sum/m);
+      if(!began){ ctx.moveTo(px,py); began=true; } else ctx.lineTo(px,py);
+    }
+    ctx.stroke();
+    ctx.fillStyle=MA_COL[k]; ctx.textAlign='left'; ctx.fillText(m+'일', lx0, padT+8); lx0+=34;
+  }
+
+  // 사용자가 그린 선
+  const lineCol = css('--draw');
+  ctx.save(); ctx.beginPath(); ctx.rect(0,padT,W-padR,priceH); ctx.clip();
+  const iRight = start + (W-padR-cw/2)/cw;
+  const seg = (id,x1,y1,x2,y2)=>{ segs.push({id,x1,y1,x2,y2}); };
+  const stroke = (x1,y1,x2,y2,dash)=>{ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.setLineDash(dash||[]); ctx.stroke(); ctx.setLineDash([]); };
+  const drawTrend = (a,b,c,id,preview)=>{
+    if(a.i===b.i) return;
+    const slope=(b.p-a.p)/(b.i-a.i), i0=Math.min(a.i,b.i);
+    const pAt = i => a.p + slope*(i-a.i);
+    const x0=xOf(i0), x1=W-padR;
+    ctx.strokeStyle=lineCol; ctx.lineWidth=1.6;
+    stroke(x0,y(pAt(i0)),x1,y(pAt(iRight)),preview?[4,4]:null);
+    if(id) seg(id,x0,y(pAt(i0)),x1,y(pAt(iRight)));
+    if(c){
+      const off = c.p - pAt(c.i);
+      stroke(x0,y(pAt(i0)+off),x1,y(pAt(iRight)+off),preview?[4,4]:null);
+      if(id) seg(id,x0,y(pAt(i0)+off),x1,y(pAt(iRight)+off));
+      ctx.globalAlpha=0.07; ctx.fillStyle=lineCol; ctx.beginPath();
+      ctx.moveTo(x0,y(pAt(i0))); ctx.lineTo(x1,y(pAt(iRight))); ctx.lineTo(x1,y(pAt(iRight)+off)); ctx.lineTo(x0,y(pAt(i0)+off)); ctx.closePath(); ctx.fill(); ctx.globalAlpha=1;
+      ctx.setLineDash([3,5]); stroke(x0,y(pAt(i0)+off/2),x1,y(pAt(iRight)+off/2),[3,5]); ctx.setLineDash([]);
+    }
+  };
+  for(const l of myLines()){
+    const pts = l.pts.map(q=>({i:dateMap.get(q.d), p:q.p}));
+    if(pts.some(q=>q.i===undefined)) continue;
+    if(l.kind==='h'){
+      const yy=y(pts[0].p); ctx.strokeStyle=lineCol; ctx.lineWidth=1.6; stroke(0,yy,W-padR,yy); seg(l.id,0,yy,W-padR,yy);
+    } else if(l.kind==='t'){ drawTrend(pts[0],pts[1],null,l.id,false); }
+    else if(l.kind==='c'){ drawTrend(pts[0],pts[1],pts[2],l.id,false); }
+  }
+  // 그리는 중인 선(미리보기)
+  if(tool && tool!=='x' && lastPtr){
+    const q = ptAt(lastPtr.x, lastPtr.y);
+    if(tool==='t' && pending.length===1) drawTrend(pending[0], q, null, null, true);
+    if(tool==='c' && pending.length===1) drawTrend(pending[0], q, null, null, true);
+    if(tool==='c' && pending.length===2) drawTrend(pending[0], pending[1], q, null, true);
+    if(tool==='h'){ ctx.strokeStyle=lineCol; ctx.lineWidth=1; stroke(0,lastPtr.y,W-padR,lastPtr.y,[4,4]); }
+  }
+  for(const q of pending){ ctx.fillStyle=lineCol; ctx.beginPath(); ctx.arc(xOf(q.i),y(q.p),4,0,6.3); ctx.fill(); }
+  ctx.restore();
+  // 수평선 가격 표시
+  for(const l of myLines()){
+    if(l.kind!=='h') continue;
+    const yy=y(l.pts[0].p); if(yy<padT||yy>padT+priceH) continue;
+    ctx.fillStyle=lineCol; ctx.textAlign='left'; ctx.fillText(fmt(l.pts[0].p), W-padR+6, yy);
+  }
+  if(tool && lastPtr){   // 그리기 중 현재 가격 표시
+    const pr = priceFromY(lastPtr.y);
+    ctx.fillStyle=css('--ink'); ctx.textAlign='left'; ctx.fillText(fmt(pr), W-padR+6, Math.max(padT+6,Math.min(padT+priceH-6,lastPtr.y)));
+  }
+
+  // 십자선(그리기 중이 아닐 때)
   const hi_i = hoverIdx>=0 ? Math.min(hoverIdx,n-1) : n-1;
-  const c = vis[hi_i], prev = hi_i>0 ? vis[hi_i-1] : (off>0 ? full[off-1] : null);
-  if(hoverIdx>=0){
+  const c = vis[hi_i], prev = hi_i>0 ? vis[hi_i-1] : (start>0 ? full[start-1] : null);
+  if(hoverIdx>=0 && !tool){
     const x=hi_i*cw+cw/2;
     ctx.strokeStyle=sub; ctx.setLineDash([3,3]); ctx.beginPath(); ctx.moveTo(x,padT); ctx.lineTo(x,H-padB); ctx.stroke(); ctx.setLineDash([]);
   }
   const chg = prev ? (c[4]/prev[4]-1)*100 : 0;
   $info.innerHTML = `${c[0]} · 시 ${fmt(c[1])} 고 ${fmt(c[2])} 저 ${fmt(c[3])} 종 <b style="color:${chg>=0?up:down}">${fmt(c[4])}${prev?` (${chg>=0?'+':''}${chg.toFixed(2)}%)`:''}</b> · 거래량 ${fmt(c[5])}`;
 
-  // 박스 상태 한 줄 (기준: 화면에 보이는 마지막 봉)
   if(!bx) $ruleinfo.textContent = '박스 계산에 필요한 데이터가 부족해요';
   else if(boxOn) $ruleinfo.textContent = `박스 중 · ${fmt(bx.lo)} ~ ${fmt(bx.hi)} · 중간선 ${fmt(bx.mid)} · 폭 ${bx.w.toFixed(1)}%` + (breakoutAt(full,L,r)?' · ▲ 돌파':'');
   else $ruleinfo.textContent = `박스 아님 · 최근 ${r.n}일 폭 ${bx.w.toFixed(1)}% (한도 ${r.pct}%)`;
+  if(panOff>0) $ruleinfo.textContent += ` · (최근 ${panOff}일 뒤 화면)`;
+}
+function priceFromY(yy){ return view.hi - (yy-view.padT)/view.priceH*(view.hi-view.lo); }
+function ptAt(x,yy){
+  const raw = (x - view.cw/2)/view.cw + view.start;
+  const i = Math.max(view.start, Math.min(view.E-1, Math.round(raw)));
+  return {i, p: Math.round(priceFromY(yy))};
 }
 function pointerMove(e){
+  if(!view) return;
   const rect = cv.getBoundingClientRect();
-  const n = Math.min(settings().days, fullView().length);
-  const cw = (rect.width-58)/n;
-  const i = Math.floor((e.clientX-rect.left)/cw);
-  hoverIdx = (i>=0 && i<n) ? i : -1; draw();
+  const x = e.clientX-rect.left, yy = e.clientY-rect.top;
+  lastPtr = {x, y:yy};
+  const i = Math.floor(x/view.cw);
+  hoverIdx = (i>=0 && i<view.n) ? i : -1; draw();
 }
 cv.addEventListener('pointermove', pointerMove);
 cv.addEventListener('pointerdown', pointerMove);
@@ -448,9 +564,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
 /* ============ 복기 조작 / 규칙 수치 입력 ============ */
 const $btnRep=document.getElementById('btnRep'), $repCtl=document.getElementById('repCtl');
 function updateRep(){ $repCtl.hidden=!replay; $btnRep.className=replay?'on':''; $btnRep.textContent=replay?'복기 끄기':'복기 모드'; }
-function repStep(d){ if(!replay) return; cur=Math.min(candles.length-1, Math.max(20, cur+d)); hoverIdx=-1; draw(); }
+function repStep(d){ if(!replay) return; panOff=0; cur=Math.min(candles.length-1, Math.max(20, cur+d)); hoverIdx=-1; draw(); }
 $btnRep.onclick=()=>{
-  replay=!replay;
+  replay=!replay; panOff=0;
   if(replay){ cur=Math.max(30, candles.length-61); cur=Math.min(cur, candles.length-1); }
   hoverIdx=-1; updateRep(); draw();
 };
@@ -477,6 +593,84 @@ function saveRule(){
   draw();
 }
 [$rN,$rPct,$rVol].forEach(el=>el.addEventListener('change',()=>{ saveRule(); fillRule(); }));
+
+/* ============ 그리기 / 이동평균 / 화면 이동 / 메모 ============ */
+const $hint=document.getElementById('toolHint'), $wrap=document.getElementById('wrap');
+const HINTS = {h:'수평선: 원하는 가격 높이를 한 번 누르세요', t:'추세선: 시작점과 끝점을 차례로 누르세요', c:'평행선: ① 시작점 ② 끝점으로 추세선을 만들고 ③ 평행선이 지나갈 점을 누르세요', x:'지우개: 지우고 싶은 선 가까이를 누르세요'};
+function renderTools(){
+  document.querySelectorAll('#tools [data-t]').forEach(b=>{ b.className = (b.dataset.t===tool)?'on':''; });
+  const ma=maSet();
+  document.querySelectorAll('#maRow [data-ma]').forEach(b=>{ b.className = ma[b.dataset.ma]?'on':''; });
+  $hint.textContent = tool ? HINTS[tool] + (pending.length?` (${pending.length}번째 점 찍음)`:'') : '';
+  $wrap.style.touchAction = tool ? 'none' : 'pan-y';
+}
+function commitLine(kind, pts){
+  put({id:'line:'+selCode+':'+uid(), type:'line', code:selCode, kind,
+       pts: pts.map(q=>({d:candles[q.i][0], p:q.p})), createdAt:Date.now()});
+}
+function distSeg(px,py,s){
+  const dx=s.x2-s.x1, dy=s.y2-s.y1, len=dx*dx+dy*dy;
+  let t = len? ((px-s.x1)*dx+(py-s.y1)*dy)/len : 0; t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(s.x1+t*dx), py-(s.y1+t*dy));
+}
+document.querySelectorAll('#tools [data-t]').forEach(b=>b.onclick=()=>{
+  tool = (tool===b.dataset.t) ? null : b.dataset.t; pending=[]; lastPtr=null; renderTools(); draw();
+});
+cv.addEventListener('pointerdown', e=>{
+  if(!tool || !view) return;
+  const rect=cv.getBoundingClientRect(); const x=e.clientX-rect.left, yy=e.clientY-rect.top;
+  lastPtr={x,y:yy};
+  if(x > view.W-view.padR || yy < view.padT || yy > view.padT+view.priceH) return;
+  if(tool==='x'){
+    let best=null, bd=16;
+    for(const sg of segs){ const d=distSeg(x,yy,sg); if(d<bd){ bd=d; best=sg; } }
+    if(best){ const l=store.items[best.id]; if(l) put({...l, deleted:true}); }
+  } else {
+    const q=ptAt(x,yy);
+    if(tool==='h') commitLine('h',[q]);
+    else if(tool==='t'){ pending.push(q); if(pending.length===2){ commitLine('t',pending); pending=[]; } }
+    else if(tool==='c'){ pending.push(q); if(pending.length===3){ commitLine('c',pending); pending=[]; } }
+  }
+  renderTools(); draw();
+});
+document.getElementById('tUndo').onclick=()=>{
+  if(pending.length){ pending.pop(); }
+  else { const ls=myLines(); if(ls.length) put({...ls[ls.length-1], deleted:true}); }
+  renderTools(); draw();
+};
+document.getElementById('tClear').onclick=()=>{
+  const ls=myLines(); if(!ls.length) return;
+  if(!confirm('이 종목에 그린 선 '+ls.length+'개를 모두 지울까요?')) return;
+  ls.forEach(l=>put({...l, deleted:true})); pending=[]; renderTools(); draw();
+};
+document.querySelectorAll('#maRow [data-ma]').forEach(b=>b.onclick=()=>{
+  const ma=maSet(); ma[b.dataset.ma]=!ma[b.dataset.ma]; patchSettings({ma}); renderTools(); draw();
+});
+function panBy(d){
+  if(!selCode) return;
+  const full=fullView(), step=Math.max(1,Math.round(settings().days/3));
+  panOff = Math.max(0, Math.min(full.length-Math.min(10,full.length), panOff + d*step)); hoverIdx=-1; draw();
+}
+document.getElementById('panL').onclick=()=>panBy(1);
+document.getElementById('panR').onclick=()=>panBy(-1);
+
+const $noteTa=document.getElementById('noteTa'), $noteFor=document.getElementById('noteFor');
+let noteTimer=null;
+function loadNote(){
+  if(!$noteTa) return;
+  if(!selCode){ $noteTa.value=''; $noteFor.textContent=''; return; }
+  $noteFor.textContent = '· ' + (nameOf(selCode, live('watch').find(w=>w.code===selCode)) || selCode);
+  if(document.activeElement===$noteTa) return;
+  const it=store.items['note:'+selCode];
+  $noteTa.value = (it && !it.deleted) ? it.text : '';
+}
+function saveNote(){
+  if(!selCode) return;
+  const old=store.items['note:'+selCode];
+  put({id:'note:'+selCode, type:'note', code:selCode, text:$noteTa.value, createdAt:(old&&old.createdAt)||Date.now()});
+}
+$noteTa.addEventListener('input',()=>{ clearTimeout(noteTimer); noteTimer=setTimeout(saveNote,1200); });
+$noteTa.addEventListener('change',()=>{ clearTimeout(noteTimer); saveNote(); });
 
 /* ============ 시작 ============ */
 (async function(){
