@@ -52,6 +52,16 @@ canvas{width:100%;height:100%;display:block}
 .tools .lbl{font-size:12px;color:var(--sub);margin-right:2px}
 .tools .sp{flex:1}
 textarea{width:100%;min-height:96px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;resize:vertical}
+details.card summary{cursor:pointer;font-weight:600;font-size:15px}
+details.card[open] summary{margin-bottom:10px}
+.scroll{overflow-x:auto}
+table.mini{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.mini th,.mini td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.mini th{color:var(--sub);font-weight:500}
+.mini th:first-child,.mini td:first-child{text-align:left}
+.mini tr[data-code],.mini tr[data-jump]{cursor:pointer}
+.pos{color:var(--up)}.neg{color:var(--down)}
+.calcout{margin-top:8px;font-variant-numeric:tabular-nums}
 .ruleinfo{font-size:13px;color:var(--ink);margin-top:4px;font-variant-numeric:tabular-nums}
 </style>
 </head>
@@ -85,7 +95,9 @@ textarea{width:100%;min-height:96px;font:inherit;color:var(--ink);background:var
       <button id="btnRep">복기 모드</button>
       <span id="repCtl" hidden>
         <button id="repBack">◀ 하루</button><button id="repFwd">하루 ▶</button><button id="repEnd">끝으로</button>
+        <button id="ptBuy">연습 매수</button><button id="ptSell">연습 매도</button>
       </span>
+      <span class="small" id="ptMsg"></span>
     </div>
     <div class="tools" id="maRow">
       <span class="lbl">이동평균</span>
@@ -104,6 +116,12 @@ textarea{width:100%;min-height:96px;font:inherit;color:var(--ink);background:var
     <div class="note" id="srcNote"></div>
   </section>
 
+  <details class="card" open id="scanCard">
+    <summary>오늘의 종목 점검</summary>
+    <div class="note" style="margin:0 0 6px">관심 종목 전체를 한 번에 봐요. 줄을 누르면 그 종목 차트로 이동합니다. (기준: 받아온 마지막 거래일 종가)</div>
+    <div class="scroll" id="scanOut"></div>
+  </details>
+
   <section class="card">
     <div class="title" style="font-size:15px;margin-bottom:8px">종목 메모 <span class="small" id="noteFor"></span></div>
     <textarea id="noteTa" placeholder="이 종목에 대한 생각, 아이디어, 관찰한 것을 적어 두세요" aria-label="종목 메모"></textarea>
@@ -119,6 +137,49 @@ textarea{width:100%;min-height:96px;font:inherit;color:var(--ink);background:var
     </div>
     <div class="note">이 수치는 구글 드라이브(로그인 시)와 이 기기에만 저장되고, GitHub에는 올라가지 않아요.</div>
   </section>
+  <details class="card" id="btCard">
+    <summary>백테스트 (규칙을 과거에 돌려 보기)</summary>
+    <div class="rules">
+      <label>손절(진입가 대비 %)<input type="number" id="bStop" min="0.5" max="30" step="0.5"></label>
+      <label>목표 손익비(배)<input type="number" id="bRR" min="0.5" max="10" step="0.5"></label>
+      <label>최대 보유일<input type="number" id="bDays" min="1" max="60" step="1"></label>
+      <label>수수료(편도 %)<input type="number" id="bFee" min="0" max="2" step="0.001"></label>
+      <label>매도 세금(%)<input type="number" id="bTax" min="0" max="2" step="0.01"></label>
+    </div>
+    <div class="tools"><button id="btOne">이 종목으로 돌리기</button><button id="btAll">관심 종목 전체로 돌리기</button></div>
+    <div id="btOut"></div>
+    <div class="note">가정: 돌파 신호가 나온 다음 날 시가에 매수 → 손절가나 목표가에 닿으면 정리(같은 날 둘 다 닿으면 손절 먼저), 아니면 최대 보유일에 종가로 정리. 수수료와 세금은 직접 입력해야 하고, 0이면 실제보다 좋게 나와요. 과거 결과는 앞으로를 보장하지 않습니다.</div>
+  </details>
+
+  <details class="card" id="ptCard">
+    <summary>연습 매매 기록 (복기 모드)</summary>
+    <div class="note" style="margin:0 0 6px">복기 모드에서 "연습 매수/매도"를 누르면 그 날 종가로 체결했다고 치고 기록해요. 결과를 모르는 상태에서 판단하는 연습용입니다.</div>
+    <div id="ptOut"></div>
+    <div class="tools"><button id="ptClear">이 종목 연습 기록 지우기</button></div>
+  </details>
+
+  <details class="card" id="calcCard">
+    <summary>손익비 계산기</summary>
+    <div class="rules">
+      <label>진입가(원)<input type="number" id="cE" min="1" step="1"></label>
+      <label>손절가(원)<input type="number" id="cS" min="1" step="1"></label>
+      <label>손익비(배)<input type="number" id="cR" min="0.5" max="10" step="0.5" value="3"></label>
+      <label>감수할 손실(원)<input type="number" id="cL" min="0" step="1000"></label>
+    </div>
+    <div class="tools"><button id="cFill">현재가로 진입가 채우기</button></div>
+    <div class="calcout" id="calcOut"></div>
+    <div class="note">매수 기준 계산이에요. 수수료와 세금, 호가 단위는 반영하지 않은 대략값입니다.</div>
+  </details>
+
+  <details class="card" id="bkCard">
+    <summary>내 기록 백업</summary>
+    <div class="note" style="margin:0 0 8px">관심 종목, 규칙 수치, 그린 선, 메모, 연습 기록을 파일 하나로 내려받아요. 구글 드라이브의 숨김 공간은 직접 열 수 없으니 가끔 받아 두세요. 이 파일에는 전략이 들어 있어서 GitHub에는 올리지 마세요.</div>
+    <div class="tools">
+      <button id="btnExport">내려받기</button>
+      <button id="btnImportBtn">파일에서 불러오기</button>
+      <input type="file" id="fileImport" accept="application/json,.json" hidden>
+    </div>
+  </details>
 </main>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -331,7 +392,7 @@ function select(code){
   updateRep(); renderWatch(); draw();
 }
 function renderAll(){
-  renderWatch(); renderRanges(); fillRule(); loadNote(); renderTools();
+  renderWatch(); renderRanges(); fillRule(); loadNote(); renderTools(); fillBt(); renderScan(); renderPractice();
   const last = settings().last;
   if(!selCode){
     const list = allWatch();
@@ -590,7 +651,7 @@ function saveRule(){
   const n=parseFloat($rN.value), pct=parseFloat($rPct.value), volK=parseFloat($rVol.value);
   patchSettings({rule:{
     n: isFinite(n)?n:cur0.n, pct: isFinite(pct)?pct:cur0.pct, volK: isFinite(volK)?volK:cur0.volK }});
-  draw();
+  draw(); renderScan();
 }
 [$rN,$rPct,$rVol].forEach(el=>el.addEventListener('change',()=>{ saveRule(); fillRule(); }));
 
@@ -671,6 +732,203 @@ function saveNote(){
 }
 $noteTa.addEventListener('input',()=>{ clearTimeout(noteTimer); noteTimer=setTimeout(saveNote,1200); });
 $noteTa.addEventListener('change',()=>{ clearTimeout(noteTimer); saveNote(); });
+
+/* ============ 종목 점검 / 백테스트 / 연습 매매 / 계산기 / 백업 ============ */
+const esc = t => String(t).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pc = v => `<span class="${v>0?'pos':(v<0?'neg':'')}">${v>0?'+':''}${v.toFixed(2)}%</span>`;
+function dataCodes(){ return allWatch().map(w=>w.code).filter(c=>PRICES && PRICES[c] && PRICES[c].candles.length); }
+const nm = code => (PRICES&&PRICES[code]&&PRICES[code].name) || nameOf(code, live('watch').find(w=>w.code===code)) || code;
+
+/* --- 오늘의 종목 점검 --- */
+function renderScan(){
+  const box=document.getElementById('scanOut'); if(!box) return;
+  const r=rule(), rows=[];
+  for(const code of dataCodes()){
+    const cs=PRICES[code].candles, L=cs.length-1, bx=boxAt(cs,L,r); if(!bx) continue;
+    const last=cs[L], prev=cs[L-1], brk=breakoutAt(cs,L,r);
+    let st = brk ? '▲ 돌파' : (!bx.isBox ? '박스 아님' : (last[4]>bx.hi ? '윗선 위(거래량 부족)' : (last[4]<bx.lo ? '아랫선 아래' : '박스 안')));
+    rows.push({code, name:nm(code), date:last[0], close:last[4], chg:prev?(last[4]/prev[4]-1)*100:0, st, w:bx.w, toTop:(bx.hi/last[4]-1)*100, vx:last[5]/bx.avgV,
+               rank: brk?0 : (bx.isBox?1:2)});
+  }
+  if(!rows.length){ box.innerHTML='<div class="note">실제 주가 데이터가 있는 종목이 아직 없어요. tickers.txt와 주가 갱신을 확인해 주세요.</div>'; return; }
+  rows.sort((a,b)=>a.rank-b.rank || Math.abs(a.toTop)-Math.abs(b.toTop));
+  box.innerHTML = '<table class="mini"><tr><th>종목</th><th>상태</th><th>종가</th><th>전일비</th><th>박스 폭</th><th>윗선까지</th><th>거래량(평균 대비)</th></tr>' +
+    rows.map(x=>`<tr data-code="${esc(x.code)}"><td>${esc(x.name)}</td><td>${esc(x.st)}</td><td>${fmt(x.close)}</td><td>${pc(x.chg)}</td><td>${x.w.toFixed(1)}%</td><td>${x.toTop>=0?'+':''}${x.toTop.toFixed(1)}%</td><td>${x.vx.toFixed(1)}배</td></tr>`).join('') +
+    `</table><div class="note">기준일 ${esc(rows[0].date)} · 박스 폭 한도 ${r.pct}%, 기간 ${r.n}일, 돌파 거래량 ${r.volK}배(규칙 수치 기준)</div>`;
+}
+document.getElementById('scanOut').addEventListener('click', e=>{
+  const tr=e.target.closest('tr[data-code]'); if(!tr) return;
+  select(tr.dataset.code); document.getElementById('cv').scrollIntoView({behavior:'smooth',block:'center'});
+});
+
+/* --- 백테스트 --- */
+const $bt = {stop:document.getElementById('bStop'), rr:document.getElementById('bRR'), days:document.getElementById('bDays'), fee:document.getElementById('bFee'), tax:document.getElementById('bTax')};
+function btSet(){
+  const s=settings().bt||{}, num=(v,d,lo,hi)=>(typeof v==='number'&&isFinite(v))?Math.min(hi,Math.max(lo,v)):d;
+  return {stopPct:num(s.stopPct,3,0.5,30), rr:num(s.rr,3,0.5,10), maxDays:Math.round(num(s.maxDays,10,1,60)), fee:num(s.fee,0,0,2), tax:num(s.tax,0,0,2)};
+}
+function fillBt(){
+  const b=btSet();
+  for(const [k,v] of [['stop',b.stopPct],['rr',b.rr],['days',b.maxDays],['fee',b.fee],['tax',b.tax]]) if(document.activeElement!==$bt[k]) $bt[k].value=v;
+}
+Object.values($bt).forEach(el=>el.addEventListener('change',()=>{
+  const b=btSet(), g=(el,d)=>{ const v=parseFloat(el.value); return isFinite(v)?v:d; };
+  patchSettings({bt:{stopPct:g($bt.stop,b.stopPct), rr:g($bt.rr,b.rr), maxDays:g($bt.days,b.maxDays), fee:g($bt.fee,b.fee), tax:g($bt.tax,b.tax)}});
+  fillBt();
+}));
+function runBacktest(cs, r, b, code){
+  const trades=[], cost = b.fee*2 + b.tax;
+  let i=r.n;
+  while(i < cs.length-1){
+    if(!breakoutAt(cs,i,r)){ i++; continue; }
+    const ei=i+1, entry=cs[ei][1];
+    if(!(entry>0)){ i++; continue; }
+    const stop=entry*(1-b.stopPct/100), target=entry+(entry-stop)*b.rr;
+    let exitP=null, exitI=null, why='';
+    for(let j=ei;j<cs.length;j++){
+      const o=cs[j][1], h=cs[j][2], l=cs[j][3], c=cs[j][4];
+      if(j>ei && o<=stop){ exitP=o; why='손절'; }
+      else if(l<=stop){ exitP=stop; why='손절'; }
+      else if(j>ei && o>=target){ exitP=o; why='목표'; }
+      else if(h>=target){ exitP=target; why='목표'; }
+      else if(j-ei+1 >= b.maxDays){ exitP=c; why='기간'; }
+      else if(j===cs.length-1){ exitP=c; why='미청산'; }
+      if(exitP!==null){ exitI=j; break; }
+    }
+    trades.push({code, entryDate:cs[ei][0], entry, exitDate:cs[exitI][0], exit:exitP, why, pct:(exitP/entry-1)*100 - cost});
+    i = exitI;
+  }
+  return trades;
+}
+function showBt(trades, multi, sample){
+  const out=document.getElementById('btOut');
+  if(!trades.length){ out.innerHTML='<div class="note">이 설정으로는 돌파 신호가 한 번도 없었어요. 규칙 수치(박스 폭 한도 등)를 조금 풀어 보세요.</div>'; return; }
+  const n=trades.length, wins=trades.filter(t=>t.pct>0), loss=trades.filter(t=>t.pct<=0);
+  const sum=trades.reduce((a,t)=>a+t.pct,0), avg=sum/n;
+  const avgW=wins.length?wins.reduce((a,t)=>a+t.pct,0)/wins.length:0, avgL=loss.length?loss.reduce((a,t)=>a+t.pct,0)/loss.length:0;
+  let cum=0, peak=0, mdd=0;
+  [...trades].sort((a,b)=>a.exitDate<b.exitDate?-1:1).forEach(t=>{ cum+=t.pct; peak=Math.max(peak,cum); mdd=Math.max(mdd,peak-cum); });
+  const b=btSet(); const notes=[];
+  if(sample) notes.push('연습용 샘플 데이터라 결과에 의미가 없어요.');
+  if(n<30) notes.push(`거래가 ${n}번뿐이라 우연의 영향이 커요. 30번 이상은 있어야 참고할 만해요.`);
+  if(b.fee===0 && b.tax===0) notes.push('수수료와 세금이 0으로 계산돼서 실제보다 좋게 나와요.');
+  const rows=[...trades].sort((a,b)=>a.entryDate<b.entryDate?1:-1).slice(0,40);
+  out.innerHTML = `<table class="mini"><tr><th>항목</th><th>결과</th></tr>
+    <tr><td>거래 수</td><td>${n}번</td></tr>
+    <tr><td>승률</td><td>${(wins.length/n*100).toFixed(0)}% (${wins.length}승 ${loss.length}패)</td></tr>
+    <tr><td>거래당 평균</td><td>${pc(avg)}</td></tr>
+    <tr><td>평균 이익 / 평균 손실</td><td>${pc(avgW)} / ${pc(avgL)}</td></tr>
+    <tr><td>합계(단순 합)</td><td>${pc(sum)}</td></tr>
+    <tr><td>최대 낙폭(단순 합 기준)</td><td>${mdd.toFixed(2)}%p</td></tr></table>
+    ${notes.map(t=>`<div class="note">※ ${esc(t)}</div>`).join('')}
+    <div class="scroll" style="margin-top:8px"><table class="mini"><tr>${multi?'<th>종목</th>':''}<th>진입일</th><th>진입가</th><th>청산일</th><th>청산가</th><th>사유</th><th>손익</th></tr>` +
+    rows.map(t=>`<tr data-jump="${esc(t.code)}|${esc(t.entryDate)}">${multi?`<td>${esc(nm(t.code))}</td>`:''}<td>${esc(t.entryDate)}</td><td>${fmt(t.entry)}</td><td>${esc(t.exitDate)}</td><td>${fmt(t.exit)}</td><td>${esc(t.why)}</td><td>${pc(t.pct)}</td></tr>`).join('') +
+    `</table></div><div class="note">줄을 누르면 그 거래 시점의 차트로 이동해요. 최근 ${rows.length}건만 표시.</div>`;
+}
+document.getElementById('btOne').onclick=()=>{
+  if(!selCode){ document.getElementById('btOut').innerHTML='<div class="note">먼저 종목을 선택하세요.</div>'; return; }
+  showBt(runBacktest(candles, rule(), btSet(), selCode), false, usingSample);
+};
+document.getElementById('btAll').onclick=()=>{
+  const codes=dataCodes(); if(!codes.length){ document.getElementById('btOut').innerHTML='<div class="note">실제 주가 데이터가 있는 종목이 없어요.</div>'; return; }
+  const r=rule(), b=btSet(); let all=[];
+  for(const c of codes) all=all.concat(runBacktest(PRICES[c].candles, r, b, c));
+  showBt(all, true, false);
+};
+document.getElementById('btOut').addEventListener('click', e=>{
+  const tr=e.target.closest('tr[data-jump]'); if(!tr) return;
+  const [code,date]=tr.dataset.jump.split('|');
+  if(selCode!==code) select(code);
+  replay=false; updateRep();
+  const idx=dateMap.get(date); if(idx===undefined) return;
+  const E=Math.min(candles.length, idx+Math.round(settings().days/2));
+  panOff=candles.length-E; hoverIdx=-1; draw();
+  document.getElementById('cv').scrollIntoView({behavior:'smooth',block:'center'});
+});
+
+/* --- 연습 매매 (복기 모드) --- */
+const $ptMsg=document.getElementById('ptMsg');
+function ptRounds(code){
+  const list=live('ptrade').filter(t=>t.code===code), cost=btSet().fee*2+btSet().tax;
+  let open=null; const rounds=[];
+  for(const t of list){
+    if(t.side==='B' && !open) open=t;
+    else if(t.side==='S' && open){ rounds.push({code, b:open, s:t, pct:(t.price/open.price-1)*100-cost}); open=null; }
+  }
+  return {rounds, open};
+}
+function ptAddTrade(side){
+  if(!replay || cur<0){ $ptMsg.textContent='복기 모드에서만 쓸 수 있어요'; return; }
+  const bar=candles[cur], st=ptRounds(selCode);
+  if(side==='B' && st.open){ $ptMsg.textContent='이미 매수 중이에요. 먼저 매도하세요'; return; }
+  if(side==='S' && !st.open){ $ptMsg.textContent='매수 기록이 없어요. 먼저 매수하세요'; return; }
+  if(side==='S' && bar[0] < st.open.date){ $ptMsg.textContent='매수한 날보다 이전이라 매도할 수 없어요'; return; }
+  put({id:'pt:'+uid(), type:'ptrade', code:selCode, side, date:bar[0], price:bar[4], createdAt:Date.now()});
+  $ptMsg.textContent = (side==='B'?'매수':'매도')+' 기록: '+bar[0]+' '+fmt(bar[4]);
+  renderPractice();
+}
+document.getElementById('ptBuy').onclick=()=>ptAddTrade('B');
+document.getElementById('ptSell').onclick=()=>ptAddTrade('S');
+function renderPractice(){
+  const box=document.getElementById('ptOut'); if(!box) return;
+  const codes=[...new Set(live('ptrade').map(t=>t.code))];
+  if(!codes.length){ box.innerHTML='<div class="note">아직 연습 기록이 없어요.</div>'; return; }
+  let rounds=[], opens=[];
+  codes.forEach(c=>{ const st=ptRounds(c); rounds=rounds.concat(st.rounds); if(st.open) opens.push(st.open); });
+  let html='';
+  if(rounds.length){
+    const w=rounds.filter(x=>x.pct>0).length, avg=rounds.reduce((a,x)=>a+x.pct,0)/rounds.length;
+    html += `<div>연습 ${rounds.length}번 · 승률 ${(w/rounds.length*100).toFixed(0)}% · 평균 ${pc(avg)}</div>`;
+    html += '<div class="scroll"><table class="mini"><tr><th>종목</th><th>매수일</th><th>매수가</th><th>매도일</th><th>매도가</th><th>손익</th></tr>' +
+      rounds.sort((a,b)=>a.s.createdAt<b.s.createdAt?1:-1).slice(0,30).map(x=>`<tr><td>${esc(nm(x.code))}</td><td>${esc(x.b.date)}</td><td>${fmt(x.b.price)}</td><td>${esc(x.s.date)}</td><td>${fmt(x.s.price)}</td><td>${pc(x.pct)}</td></tr>`).join('') + '</table></div>';
+  }
+  if(opens.length) html += '<div class="note">보유 중(연습): ' + opens.map(o=>`${esc(nm(o.code))} ${esc(o.date)} ${fmt(o.price)}`).join(' · ') + '</div>';
+  box.innerHTML = html || '<div class="note">완결된 연습 매매가 아직 없어요.</div>';
+}
+document.getElementById('ptClear').onclick=()=>{
+  if(!selCode) return; const ls=live('ptrade').filter(t=>t.code===selCode); if(!ls.length) return;
+  if(!confirm('이 종목의 연습 기록 '+ls.length+'건을 모두 지울까요?')) return;
+  ls.forEach(t=>put({...t, deleted:true})); renderPractice();
+};
+
+/* --- 손익비 계산기 --- */
+const $c={e:document.getElementById('cE'), s:document.getElementById('cS'), r:document.getElementById('cR'), l:document.getElementById('cL'), out:document.getElementById('calcOut')};
+function calc(){
+  const e=+$c.e.value, st=+$c.s.value, rr=+$c.r.value||3, risk=+$c.l.value;
+  if(!(e>0 && st>0)){ $c.out.textContent=''; return; }
+  if(st>=e){ $c.out.textContent='매수 기준이라 손절가는 진입가보다 낮아야 해요.'; return; }
+  const gap=e-st, target=Math.round(e+gap*rr), qty=risk>0?Math.floor(risk/gap):0;
+  $c.out.innerHTML = `손절폭 ${(gap/e*100).toFixed(2)}% · 목표가 ${fmt(target)}원 (+${((target/e-1)*100).toFixed(2)}%)` +
+    (risk>0 ? `<br>감수 손실 ${fmt(risk)}원이면 ${fmt(qty)}주 · 투입금액 약 ${fmt(qty*e)}원` : '');
+}
+Object.values($c).forEach(el=>{ if(el.tagName==='INPUT') el.addEventListener('input',calc); });
+document.getElementById('cFill').onclick=()=>{
+  const f=fullView(); if(!selCode||!f.length) return; $c.e.value=f[f.length-1][4]; calc();
+};
+
+/* --- 기록 백업 --- */
+document.getElementById('btnExport').onclick=()=>{
+  const blob=new Blob([JSON.stringify(store,null,1)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='주식연구실-백업-'+new Date().toISOString().slice(0,10)+'.json';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+const $fi=document.getElementById('fileImport');
+document.getElementById('btnImportBtn').onclick=()=>$fi.click();
+$fi.addEventListener('change',()=>{
+  const f=$fi.files[0]; if(!f) return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    try{
+      const obj=JSON.parse(rd.result);
+      if(!obj || typeof obj.items!=='object') throw new Error('형식이 달라요');
+      merge(obj); saveLocal(); renderAll(); scheduleSync();
+      alert('불러왔어요. 같은 항목은 더 최근에 고친 쪽이 남아요.');
+    }catch(err){ alert('불러오지 못했어요: '+err.message); }
+    $fi.value='';
+  };
+  rd.readAsText(f);
+});
 
 /* ============ 시작 ============ */
 (async function(){
