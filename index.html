@@ -103,6 +103,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:13px;font-variant-numer
       <span class="lbl">이동평균</span>
       <button data-ma="m5">5일</button><button data-ma="m20">20일</button><button data-ma="m60">60일</button>
       <span class="sp"></span>
+      <button id="zOut" aria-label="축소">🔍−</button><span class="small" id="zPct" style="min-width:42px;text-align:center">100%</span><button id="zIn" aria-label="확대">🔍+</button>
       <button id="panL">◀ 과거</button><button id="panR">최근 ▶</button>
     </div>
     <div class="tools" id="tools">
@@ -378,7 +379,7 @@ function renderRanges(){
   for(const n of [30,60,120,250]){
     const b=document.createElement('button'); b.textContent=n+'일';
     if(settings().days===n) b.className='on';
-    b.onclick=()=>{ patchSettings({days:n}); renderRanges(); draw(); };
+    b.onclick=()=>{ patchSettings({days:n}); renderRanges(); updateZoomLbl(); draw(); };
     $ranges.append(b);
   }
 }
@@ -459,6 +460,7 @@ function draw(){
 
   const r = rule();
   const days = settings().days;
+  updateZoomLbl();
   const E = Math.max(Math.min(10, full.length), full.length - panOff);   // 화면 오른쪽 끝(마지막 보이는 봉 다음 번호)
   const n = Math.min(days, E);
   const start = E - n;
@@ -714,6 +716,25 @@ function panBy(d){
 }
 document.getElementById('panL').onclick=()=>panBy(1);
 document.getElementById('panR').onclick=()=>panBy(-1);
+
+/* --- 돋보기 확대/축소: 보이는 봉 개수(days)를 조절. 120일 = 100% 기준 --- */
+const ZOOM_BASE=120, ZOOM_MIN=15, ZOOM_STEP=1.25;
+function zoomMax(){ return Math.max(ZOOM_MIN+5, Math.min(500, candles.length||250)); }
+function updateZoomLbl(){
+  const el=document.getElementById('zPct'); if(!el) return;
+  el.textContent = Math.round(ZOOM_BASE/settings().days*100)+'%';
+}
+function zoomBy(dir){
+  if(!selCode) return;
+  const d=settings().days;
+  let nd = dir>0 ? Math.round(d/ZOOM_STEP) : Math.round(d*ZOOM_STEP);
+  if(nd===d) nd += (dir>0?-1:1);
+  nd = Math.max(ZOOM_MIN, Math.min(zoomMax(), nd));
+  if(nd===d) return;
+  patchSettings({days:nd}); renderRanges(); updateZoomLbl(); hoverIdx=-1; draw();
+}
+document.getElementById('zIn').onclick=()=>zoomBy(1);
+document.getElementById('zOut').onclick=()=>zoomBy(-1);
 
 const $noteTa=document.getElementById('noteTa'), $noteFor=document.getElementById('noteFor');
 let noteTimer=null;
