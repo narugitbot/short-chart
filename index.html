@@ -63,6 +63,12 @@ table.mini{width:100%;border-collapse:collapse;font-size:13px;font-variant-numer
 .pos{color:var(--up)}.neg{color:var(--down)}
 .calcout{margin-top:8px;font-variant-numeric:tabular-nums}
 .ruleinfo{font-size:13px;color:var(--ink);margin-top:4px;font-variant-numeric:tabular-nums}
+.hint{font-size:12px;color:var(--sub)}
+.reason{display:block;max-width:230px;font-size:12px;color:var(--sub);white-space:normal!important;text-align:left}
+.sc{font-weight:700}
+.rules label.chk{flex-direction:row;align-items:center;gap:6px}
+.rules label.chk input{width:auto}
+.mini td.l{text-align:left}
 </style>
 </head>
 <body>
@@ -87,10 +93,11 @@ table.mini{width:100%;border-collapse:collapse;font-size:13px;font-variant-numer
   <section class="card">
     <div class="bar">
       <div class="title" id="ttl">종목을 선택하세요</div>
-      <div class="ranges" id="ranges"></div>
+      <div class="ranges" id="ranges"></div><button id="btnFav" hidden>☆ 관심 종목에 추가</button>
     </div>
     <div class="info" id="info">&nbsp;</div>
     <div class="ruleinfo" id="ruleinfo"></div>
+    <div class="ruleinfo hint" id="indinfo"></div>
     <div class="replay">
       <button id="btnRep">복기 모드</button>
       <span id="repCtl" hidden>
@@ -101,7 +108,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:13px;font-variant-numer
     </div>
     <div class="tools" id="maRow">
       <span class="lbl">이동평균</span>
-      <button data-ma="m5">5일</button><button data-ma="m20">20일</button><button data-ma="m60">60일</button>
+      <button data-ma="m5">5일</button><button data-ma="m20">20일</button><button data-ma="m60">60일</button><button data-ma="bb">볼린저</button>
       <span class="sp"></span>
       <button id="zOut" aria-label="축소">🔍−</button><span class="small" id="zPct" style="min-width:42px;text-align:center">100%</span><button id="zIn" aria-label="확대">🔍+</button>
       <button id="panL">◀ 과거</button><button id="panR">최근 ▶</button>
@@ -116,6 +123,25 @@ table.mini{width:100%;border-collapse:collapse;font-size:13px;font-variant-numer
     <div id="wrap"><canvas id="cv"></canvas></div>
     <div class="note" id="srcNote"></div>
   </section>
+
+  <details class="card" open id="candCard">
+    <summary>오늘의 후보 TOP 5</summary>
+    <div class="note" style="margin:0 0 6px">받아 둔 전체 종목을 점수로 줄 세워 위 5개만 보여줘요. 줄을 누르면 차트로 이동하고, 최종 선택은 차트를 보고 직접 하세요. (기준: 받아온 마지막 거래일 종가)</div>
+    <div class="rules" style="margin-bottom:8px">
+      <label>최소 거래대금(억원, 20일 평균)<input type="number" id="sMinV" min="0" step="10"></label>
+      <label>급등 기준(%, 점수 검증용)<input type="number" id="sSurge" min="1" max="50" step="1"></label>
+      <label class="chk"><input type="checkbox" id="sEtf"> ETF 제외</label>
+    </div>
+    <div class="scroll" id="candOut"></div>
+    <div class="note">점수는 박스 돌파·거래량·추세에 가점, RSI·이격도·스토캐스틱 과열에 감점을 주는 방식이에요. 제가 임의로 정한 배점이라서, 실제로 쓸 만한지는 아래 '점수 검증'으로 확인하세요.</div>
+  </details>
+
+  <details class="card" id="scCard">
+    <summary>점수 검증 (점수가 높을수록 실제로 올랐나?)</summary>
+    <div class="note" style="margin:0 0 6px">받아 둔 모든 종목의 과거 모든 날에 점수를 매기고, 다음 날 시가에 사서 '최대 보유일'(백테스트 칸) 뒤 종가에 판 결과를 점수 구간별로 비교해요.</div>
+    <div class="tools"><button id="scRun">검증 돌리기</button></div>
+    <div id="scOut"></div>
+  </details>
 
   <details class="card" open id="scanCard">
     <summary>오늘의 종목 점검</summary>
@@ -327,7 +353,7 @@ function allWatch(){
   const mine = live('watch');
   const hidden = new Set(live('hide').map(h=>h.code));
   const have = new Set(mine.map(w=>w.code));
-  const defs = PRICES ? Object.keys(PRICES).filter(c=>!have.has(c) && !hidden.has(c))
+  const defs = PRICES ? Object.keys(PRICES).filter(c=>!have.has(c) && !hidden.has(c) && !PRICES[c].auto)
     .map(c=>({code:c, name:PRICES[c].name, isDefault:true})) : [];
   return mine.concat(defs);
 }
@@ -344,6 +370,8 @@ const $info = document.getElementById('info');
 const $ranges = document.getElementById('ranges');
 const $note = document.getElementById('srcNote');
 const $ruleinfo = document.getElementById('ruleinfo');
+const $indinfo = document.getElementById('indinfo');
+const $btnFav = document.getElementById('btnFav');
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 
 let selCode = null, candles = [], hoverIdx = -1;
@@ -390,17 +418,17 @@ function select(code){
   $ttl.textContent = (nameOf(code,w)?nameOf(code,w)+' ':'')+code;
   $note.textContent = usingSample ? '※ 연습용 샘플 데이터입니다. 실제 주가는 data/prices.json 이 올라오면 표시돼요.' : '';
   patchSettings({last:code});
-  updateRep(); renderWatch(); draw();
+  updateRep(); renderWatch(); updateFav(); draw();
 }
 function renderAll(){
-  renderWatch(); renderRanges(); fillRule(); loadNote(); renderTools(); fillBt(); renderScan(); renderPractice();
+  renderWatch(); renderRanges(); fillRule(); loadNote(); renderTools(); fillBt(); renderScan(); renderPractice(); fillSc(); renderCand();
   const last = settings().last;
   if(!selCode){
     const list = allWatch();
     const pick = list.find(w=>w.code===last) || list[0];
     if(pick){ selCode=pick.code; candles=candlesFor(selCode); afterStockChange(); $ttl.textContent=(nameOf(pick.code,pick)?nameOf(pick.code,pick)+' ':'')+pick.code; $note.textContent = usingSample?'※ 연습용 샘플 데이터입니다. 실제 주가는 data/prices.json 이 올라오면 표시돼요.':''; renderWatch(); }
   }
-  draw();
+  updateFav(); draw();
 }
 
 document.getElementById('btnAdd').onclick = () => {
@@ -443,7 +471,8 @@ function fullView(){ return (replay && cur>=0) ? candles.slice(0,cur+1) : candle
 
 /* --- 그리기 도구 / 이동평균 / 화면 이동 상태 --- */
 let tool=null, pending=[], lastPtr=null, panOff=0, view=null, segs=[], dateMap=new Map();
-const MA_DEF = {m5:true, m20:true, m60:false};
+const MA_DEF = {m5:true, m20:true, m60:false, bb:false};
+const BB_COL = '#6c7a93';
 const MA_COL = {m5:'#e0a100', m20:'#1f9d55', m60:'#8e5cd9'};
 function maSet(){ return {...MA_DEF, ...(settings().ma||{})}; }
 function myLines(){ return live('line').filter(l=>l.code===selCode); }
@@ -456,7 +485,7 @@ function draw(){
   ctx.clearRect(0,0,W,H);
   segs = [];
   const full = fullView();
-  if(!selCode || !full.length){ view=null; ctx.fillStyle=css('--sub'); ctx.font='14px sans-serif'; ctx.fillText('관심 종목을 추가하고 선택하세요',16,28); $info.innerHTML='&nbsp;'; $ruleinfo.textContent=''; return; }
+  if(!selCode || !full.length){ view=null; ctx.fillStyle=css('--sub'); ctx.font='14px sans-serif'; ctx.fillText('관심 종목을 추가하고 선택하세요',16,28); $info.innerHTML='&nbsp;'; $ruleinfo.textContent=''; $indinfo.textContent=''; return; }
 
   const r = rule();
   const days = settings().days;
@@ -537,6 +566,28 @@ function draw(){
     ctx.fillStyle=MA_COL[k]; ctx.textAlign='left'; ctx.fillText(m+'일', lx0, padT+8); lx0+=34;
   }
 
+  // 볼린저밴드 (20일, ±2표준편차)
+  if(ma.bb){
+    const pts=[];
+    for(let i=Math.max(start,19);i<E;i++){
+      let s=0; for(let j=i-19;j<=i;j++) s+=full[j][4]; const m=s/20;
+      let v=0; for(let j=i-19;j<=i;j++){ const d=full[j][4]-m; v+=d*d; }
+      const sd=Math.sqrt(v/20);
+      pts.push([xOf(i), y(m+2*sd), y(m-2*sd), y(m)]);
+    }
+    if(pts.length>1){
+      ctx.save(); ctx.beginPath(); ctx.rect(0,padT,W-padR,priceH); ctx.clip();
+      ctx.globalAlpha=0.08; ctx.fillStyle=BB_COL; ctx.beginPath();
+      pts.forEach((p,k)=>{ k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]); });
+      for(let k=pts.length-1;k>=0;k--) ctx.lineTo(pts[k][0],pts[k][2]);
+      ctx.closePath(); ctx.fill(); ctx.globalAlpha=1;
+      ctx.strokeStyle=BB_COL; ctx.lineWidth=1.2;
+      for(const idx of [1,2]){ ctx.beginPath(); pts.forEach((p,k)=>{ k?ctx.lineTo(p[0],p[idx]):ctx.moveTo(p[0],p[idx]); }); ctx.stroke(); }
+      ctx.restore();
+    }
+    ctx.fillStyle=BB_COL; ctx.textAlign='left'; ctx.fillText('볼린저', lx0, padT+8); lx0+=40;
+  }
+
   // 사용자가 그린 선
   const lineCol = css('--draw');
   ctx.save(); ctx.beginPath(); ctx.rect(0,padT,W-padR,priceH); ctx.clip();
@@ -603,6 +654,14 @@ function draw(){
   else if(boxOn) $ruleinfo.textContent = `박스 중 · ${fmt(bx.lo)} ~ ${fmt(bx.hi)} · 중간선 ${fmt(bx.mid)} · 폭 ${bx.w.toFixed(1)}%` + (breakoutAt(full,L,r)?' · ▲ 돌파':'');
   else $ruleinfo.textContent = `박스 아님 · 최근 ${r.n}일 폭 ${bx.w.toFixed(1)}% (한도 ${r.pct}%)`;
   if(panOff>0) $ruleinfo.textContent += ` · (최근 ${panOff}일 뒤 화면)`;
+  {
+    const ind=calcInd(full), f=(v,d)=>(v==null||!isFinite(v))?'-':v.toFixed(d);
+    if(ind.rsi[L]==null){ $indinfo.textContent=''; }
+    else{
+      const sc=scoreAt(full,L,r,ind);
+      $indinfo.textContent = `RSI ${f(ind.rsi[L],1)} · 이격도(20일) ${f(ind.disp[L],1)} · %B ${f(ind.pb[L],2)} · 스토캐스틱 K ${f(ind.stK[L],0)} / D ${f(ind.stD[L],0)}` + (sc?` · 점수 ${sc.score}`:'');
+    }
+  }
 }
 function priceFromY(yy){ return view.hi - (yy-view.padT)/view.priceH*(view.hi-view.lo); }
 function ptAt(x,yy){
@@ -653,7 +712,7 @@ function saveRule(){
   const n=parseFloat($rN.value), pct=parseFloat($rPct.value), volK=parseFloat($rVol.value);
   patchSettings({rule:{
     n: isFinite(n)?n:cur0.n, pct: isFinite(pct)?pct:cur0.pct, volK: isFinite(volK)?volK:cur0.volK }});
-  draw(); renderScan();
+  draw(); renderScan(); renderCand();
 }
 [$rN,$rPct,$rVol].forEach(el=>el.addEventListener('change',()=>{ saveRule(); fillRule(); }));
 
@@ -926,6 +985,161 @@ Object.values($c).forEach(el=>{ if(el.tagName==='INPUT') el.addEventListener('in
 document.getElementById('cFill').onclick=()=>{
   const f=fullView(); if(!selCode||!f.length) return; $c.e.value=f[f.length-1][4]; calc();
 };
+
+/* ============ 지표 / 후보 점수 / 점수 검증 ============ */
+// 모든 지표는 그 날까지의 데이터만 써서 계산해요 (미래 데이터를 쓰지 않음).
+const IND_CACHE = new WeakMap();
+function calcInd(cs){
+  const hit = IND_CACHE.get(cs); if(hit) return hit;
+  const n=cs.length, mk=()=>new Array(n).fill(null);
+  const o={rsi:mk(), stK:mk(), stD:mk(), disp:mk(), pb:mk(), m5:mk(), m20:mk(), m60:mk(), tv20:mk()};
+  const avg=(i,m,pick)=>{ let s=0; for(let j=i-m+1;j<=i;j++) s+=pick(cs[j]); return s/m; };
+  for(let i=0;i<n;i++){
+    if(i>=4)  o.m5[i]=avg(i,5,c=>c[4]);
+    if(i>=19){
+      const m=avg(i,20,c=>c[4]); o.m20[i]=m; o.disp[i]=m>0?cs[i][4]/m*100:null;
+      let v=0; for(let j=i-19;j<=i;j++){ const d=cs[j][4]-m; v+=d*d; }
+      const sd=Math.sqrt(v/20), up=m+2*sd, lo=m-2*sd;
+      o.pb[i]=(up>lo)?(cs[i][4]-lo)/(up-lo):0.5;
+      o.tv20[i]=avg(i,20,c=>c[4]*c[5]);
+    }
+    if(i>=59) o.m60[i]=avg(i,60,c=>c[4]);
+  }
+  // RSI(14, Wilder)
+  let ag=0, al=0;
+  for(let i=1;i<n;i++){
+    const d=cs[i][4]-cs[i-1][4], g=d>0?d:0, l=d<0?-d:0;
+    if(i<=14){ ag+=g; al+=l; if(i===14){ ag/=14; al/=14; } }
+    else { ag=(ag*13+g)/14; al=(al*13+l)/14; }
+    if(i>=14) o.rsi[i]= al===0 ? (ag===0?50:100) : 100-100/(1+ag/al);
+  }
+  // 스토캐스틱 슬로우(14,3,3)
+  const raw=mk();
+  for(let i=13;i<n;i++){
+    let hh=-Infinity, ll=Infinity;
+    for(let j=i-13;j<=i;j++){ hh=Math.max(hh,cs[j][2]); ll=Math.min(ll,cs[j][3]); }
+    raw[i]= hh>ll ? (cs[i][4]-ll)/(hh-ll)*100 : 50;
+  }
+  for(let i=15;i<n;i++) o.stK[i]=(raw[i]+raw[i-1]+raw[i-2])/3;
+  for(let i=17;i<n;i++) o.stD[i]=(o.stK[i]+o.stK[i-1]+o.stK[i-2])/3;
+  IND_CACHE.set(cs,o);
+  return o;
+}
+// i번째 날의 후보 점수 (0~100). 데이터가 모자라면 null.
+function scoreAt(cs, i, r, ind){
+  if(i < Math.max(r.n, 60)) return null;
+  const bx=boxAt(cs,i,r); if(!bx) return null;
+  const c=cs[i][4], parts=[]; const add=(t,p)=>parts.push([t,p]);
+  const vx=cs[i][5]/bx.avgV;
+  let st;
+  if(bx.isBox && c>bx.hi){
+    if(vx>=r.volK){ add('박스 돌파',45); st='돌파'; } else { add('윗선 위(거래량 부족)',18); st='윗선 위'; }
+  } else if(bx.isBox){
+    add('박스 안',18); st='박스 안';
+    if(c>=bx.hi*0.97) add('윗선 근접',12);
+  } else st='박스 아님';
+  if(vx>=r.volK) add('거래량 '+vx.toFixed(1)+'배',20); else if(vx>=1) add('거래량 보통',5);
+  if(ind.m5[i]>ind.m20[i] && ind.m20[i]>ind.m60[i]) add('정배열',15); else if(c>ind.m20[i]) add('20일선 위',7);
+  const rs=ind.rsi[i];
+  if(rs>=50 && rs<=70) add('RSI '+rs.toFixed(0),15); else if(rs>75) add('RSI 과열 '+rs.toFixed(0),-15);
+  if(ind.disp[i]>110) add('이격 과열 '+ind.disp[i].toFixed(0),-10);
+  const K=ind.stK[i], D=ind.stD[i];
+  if(K>D && K<80) add('스토캐스틱 상승',5); else if(K>90) add('스토캐스틱 과열',-5);
+  const score=Math.max(0,Math.min(100,parts.reduce((a,p)=>a+p[1],0)));
+  return {score, parts, st};
+}
+const ETF_RE=/^(KODEX|TIGER|ACE|RISE|SOL|KBSTAR|HANARO|PLUS|ARIRANG|KOSEF|TIMEFOLIO|1Q)/i;
+function scanUniverse(){ return PRICES ? Object.keys(PRICES).filter(c=>PRICES[c].candles && PRICES[c].candles.length>=70) : []; }
+function scSet(){
+  const s=settings().sc||{}, num=(v,d,lo,hi)=>(typeof v==='number'&&isFinite(v))?Math.min(hi,Math.max(lo,v)):d;
+  return {minV:num(s.minV,50,0,100000), surge:num(s.surge,10,1,50), etfOut:s.etfOut!==false};
+}
+const $sMinV=document.getElementById('sMinV'), $sSurge=document.getElementById('sSurge'), $sEtf=document.getElementById('sEtf');
+function fillSc(){
+  const s=scSet();
+  if(document.activeElement!==$sMinV) $sMinV.value=s.minV;
+  if(document.activeElement!==$sSurge) $sSurge.value=s.surge;
+  $sEtf.checked=s.etfOut;
+}
+[$sMinV,$sSurge,$sEtf].forEach(el=>el.addEventListener('change',()=>{
+  const s=scSet(), g=(e,d)=>{ const v=parseFloat(e.value); return isFinite(v)?v:d; };
+  patchSettings({sc:{minV:g($sMinV,s.minV), surge:g($sSurge,s.surge), etfOut:$sEtf.checked}});
+  fillSc(); renderCand();
+}));
+
+function renderCand(){
+  const box=document.getElementById('candOut'); if(!box) return;
+  if(!PRICES){ box.innerHTML='<div class="note">주가 데이터가 아직 없어요.</div>'; return; }
+  const r=rule(), s=scSet(), rows=[]; let total=0, lowV=0;
+  for(const code of scanUniverse()){
+    const name=PRICES[code].name||code;
+    if(s.etfOut && ETF_RE.test(name)) continue;
+    total++;
+    const cs=PRICES[code].candles, L=cs.length-1, ind=calcInd(cs);
+    const tv=(ind.tv20[L]||0)/1e8;
+    if(tv < s.minV){ lowV++; continue; }
+    const sc=scoreAt(cs,L,r,ind); if(!sc) continue;
+    const prev=cs[L-1];
+    rows.push({code, name, date:cs[L][0], close:cs[L][4], chg:prev?(cs[L][4]/prev[4]-1)*100:0, tv, sc});
+  }
+  if(!rows.length){ box.innerHTML=`<div class="note">조건에 맞는 종목이 없어요. (검사 ${total}개 중 거래대금 미달 ${lowV}개) 최소 거래대금을 낮춰 보세요.</div>`; return; }
+  rows.sort((a,b)=>b.sc.score-a.sc.score || b.tv-a.tv);
+  const top=rows.slice(0,5);
+  box.innerHTML = '<table class="mini"><tr><th>#</th><th>종목</th><th>점수</th><th>종가</th><th>전일비</th><th>거래대금</th></tr>' +
+    top.map((x,k)=>`<tr data-code="${esc(x.code)}"><td>${k+1}</td><td class="l"><div>${esc(x.name)} <span class="hint">${esc(x.sc.st)}</span></div><span class="reason">${esc(x.sc.parts.map(p=>p[0]+' '+(p[1]>0?'+':'')+p[1]).join(' · '))}</span></td><td class="sc">${x.sc.score}</td><td>${fmt(x.close)}</td><td>${pc(x.chg)}</td><td>${fmt(x.tv)}억</td></tr>`).join('') +
+    `</table><div class="note">기준일 ${esc(rows[0].date)} · 검사 ${total}개 중 거래대금 미달 ${lowV}개 제외 · ${rows.length}개를 점수로 비교 · 박스 규칙은 '규칙 수치' 기준</div>`;
+}
+document.getElementById('candOut').addEventListener('click', e=>{
+  const tr=e.target.closest('tr[data-code]'); if(!tr) return;
+  select(tr.dataset.code); document.getElementById('cv').scrollIntoView({behavior:'smooth',block:'center'});
+});
+function updateFav(){
+  if(!selCode){ $btnFav.hidden=true; return; }
+  $btnFav.hidden = allWatch().some(w=>w.code===selCode);
+}
+$btnFav.onclick=()=>{
+  if(!selCode) return;
+  put({id:'watch:'+selCode, type:'watch', code:selCode, name:nm(selCode)===selCode?'':nm(selCode), createdAt:Date.now()});
+  renderAll();
+};
+
+/* --- 점수 검증: 점수 구간별로 그 뒤 실제 성적이 어땠나 --- */
+function runScoreCheck(){
+  const out=document.getElementById('scOut');
+  if(!PRICES){ out.innerHTML='<div class="note">주가 데이터가 아직 없어요.</div>'; return; }
+  const r=rule(), b=btSet(), s=scSet(), H=b.maxDays, cost=b.fee*2+b.tax;
+  const labels=['0~19','20~39','40~59','60~79','80 이상'];
+  const mkB=()=>({n:0,sum:0,win:0,surge:0});
+  const bk=labels.map(mkB), all=mkB(); let stocks=0;
+  for(const code of scanUniverse()){
+    const name=PRICES[code].name||code;
+    if(s.etfOut && ETF_RE.test(name)) continue;
+    const cs=PRICES[code].candles, ind=calcInd(cs); stocks++;
+    for(let i=60;i<=cs.length-1-H;i++){
+      if((ind.tv20[i]||0)/1e8 < s.minV) continue;
+      const sc=scoreAt(cs,i,r,ind); if(!sc) continue;
+      const entry=cs[i+1][1]; if(!(entry>0)) continue;
+      const exit=cs[i+H][4]; let mx=-Infinity;
+      for(let j=i+1;j<=i+H;j++) mx=Math.max(mx,cs[j][2]);
+      const pct=(exit/entry-1)*100-cost, sg=(mx>=entry*(1+s.surge/100))?1:0;
+      const k=Math.min(4,Math.floor(sc.score/20));
+      for(const t of [bk[k],all]){ t.n++; t.sum+=pct; t.win+=pct>0?1:0; t.surge+=sg; }
+    }
+  }
+  if(!all.n){ out.innerHTML='<div class="note">검증할 데이터가 부족해요. (최소 거래대금을 낮추거나 종목을 늘려 보세요)</div>'; return; }
+  const row=(lb,t)=> t.n ? `<tr><td>${lb}</td><td>${fmt(t.n)}</td><td>${pc(t.sum/t.n)}</td><td>${(t.win/t.n*100).toFixed(0)}%</td><td>${(t.surge/t.n*100).toFixed(0)}%</td></tr>` : `<tr><td>${lb}</td><td>0</td><td>-</td><td>-</td><td>-</td></tr>`;
+  const notes=[];
+  if(bk.some(t=>t.n>0 && t.n<30)) notes.push('횟수가 30 미만인 구간은 우연의 영향이 커서 믿지 마세요.');
+  if(b.fee===0 && b.tax===0) notes.push('수수료와 세금이 0이라 실제보다 좋게 나와요. 백테스트 칸에서 입력하세요.');
+  notes.push('받아 둔 종목은 지금 시점의 시가총액 상위라서 그동안 망한 종목이 빠져 있어요. 그래서 결과가 실제보다 좋게 나옵니다.');
+  notes.push('같은 종목의 연속된 날은 비슷한 움직임이라 중복으로 세어져요. 횟수만큼 독립된 표본은 아니에요.');
+  notes.push('점수가 높은 구간이 "전체"보다 뚜렷하게 낫지 않다면, 이 점수는 쓸모가 없다는 뜻이에요.');
+  out.innerHTML=`<div class="scroll"><table class="mini"><tr><th>점수 구간</th><th>횟수</th><th>평균 수익</th><th>승률</th><th>${s.surge}%↑ 급등</th></tr>`+
+    labels.map((lb,k)=>row(lb,bk[k])).join('')+row('전체(비교용)',all)+
+    `</table></div><div class="note">종목 ${stocks}개 · 매수: 신호 다음 날 시가 · 매도: ${H}일 뒤 종가 · 급등: 보유 중 고가가 매수가보다 ${s.surge}% 이상 오른 비율</div>`+
+    notes.map(t=>`<div class="note">※ ${esc(t)}</div>`).join('');
+}
+document.getElementById('scRun').onclick=runScoreCheck;
 
 /* --- 기록 백업 --- */
 document.getElementById('btnExport').onclick=()=>{
