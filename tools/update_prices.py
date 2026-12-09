@@ -41,17 +41,44 @@ def parse_universe(html):
     return out
 
 
+def parse_universe_json(text):
+    """모바일 네이버 시가총액 JSON 에서 {종목코드: 종목명} 을 뽑음 (HTML 이 막혔을 때 쓰는 두 번째 방법)"""
+    j = json.loads(text)
+    items = j.get("stocks") if isinstance(j, dict) else j
+    out = {}
+    for it in items or []:
+        code = str(it.get("itemCode") or it.get("stockCode") or "")
+        name = it.get("stockName") or it.get("name") or ""
+        if re.fullmatch(r"[0-9A-Z]{6}", code) and name:
+            out.setdefault(code, name)
+    return out
+
+
 def fetch_universe():
     out = {}
     for sosok, pages in AUTO_PAGES.items():
+        market = "KOSPI" if sosok == 0 else "KOSDAQ"
         for page in range(1, pages + 1):
+            found = {}
+            # 방법 1: PC 네이버 금융 시가총액 페이지
             try:
                 html = get(f"https://finance.naver.com/sise/sise_market_sum.naver?sosok={sosok}&page={page}", "euc-kr")
                 found = parse_universe(html)
-                print(f"UNIV sosok={sosok} page={page}: {len(found)}종목")
-                out.update({c: n for c, n in found.items() if c not in out})
+                if not found:
+                    print(f"방법1 {market} {page}페이지: 0종목 (응답 {len(html)}자, 앞부분: {html[:120]!r})", file=sys.stderr)
             except Exception as e:
-                print(f"FAIL 종목 목록 sosok={sosok} page={page}: {e}", file=sys.stderr)
+                print(f"방법1 실패 {market} {page}페이지: {e}", file=sys.stderr)
+            # 방법 2: 모바일 네이버 JSON
+            if not found:
+                try:
+                    txt = get(f"https://m.stock.naver.com/api/stocks/marketValue/{market}?page={page}&pageSize=50")
+                    found = parse_universe_json(txt)
+                    if not found:
+                        print(f"방법2 {market} {page}페이지: 0종목 (응답 {len(txt)}자, 앞부분: {txt[:120]!r})", file=sys.stderr)
+                except Exception as e:
+                    print(f"방법2 실패 {market} {page}페이지: {e}", file=sys.stderr)
+            print(f"UNIV {market} {page}페이지: {len(found)}종목")
+            out.update({c: n for c, n in found.items() if c not in out})
             time.sleep(0.5)
     return out
 
